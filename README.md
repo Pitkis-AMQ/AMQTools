@@ -5,6 +5,9 @@ Inspired by the work of [TheJoseph98](https://github.com/TheJoseph98/AMQ-Scripts
 
 ### Installation
 Requires Tampermonkey browser extension. Tampermonkey should prompt for installation when clicking [this link](https://github.com/Pitkis-AMQ/AMQTools/blob/main/AMQTools.js) or you can create a new script in Tampermonkey and copy-paste the code manually.
+Note that manually adding a new script in Tampermonkey adds the boiler plate so first delete all text in editor and then copy-paste to empty editor.
+Note! Nowadays browsers are picky about allowing custom user scripts. If script doesn't work immediately, google how to enable user scripts in Tampermonkey in your browser. It will probably require some browser setting changes.
+
 
 ### Features
 - Opens a window which lists your song selection in Battle Royale game mode
