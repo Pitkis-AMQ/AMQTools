@@ -237,7 +237,7 @@ function setup() {
         zIndex: 1060,
         resizable: true,
         draggable: true,
-        position: {x:1800,y:0}
+        position: {x:0,y:0}
     });
     listWindow.addPanel({
         id: "listWindowSongs",
