@@ -46,6 +46,7 @@ let spectateLobbyListener;
 
 // Stats related stuff
 let stats = localStorage['AMQStats'] ? JSON.parse(localStorage['AMQStats']) : [];
+let savedSettings = JSON.parse(localStorage.getItem("amqToolsSettings") || "{}");
 
 // data for the checkboxes
 let settingsData = [
@@ -154,7 +155,7 @@ for (let setting of settingsData) {
                 .append($("<div></div>")
                     .addClass("customCheckbox")
                     .append($("<input id='" + data.id + "' type='"+data.type+"'" + (data.type !== "checkbox" ? " size='2'" : "") +">")
-                        .prop((data.type !== "checkbox" ? "value" : "checked"), data.default !== undefined ? data.default : false)
+                        .prop((data.type !== "checkbox" ? "value" : "checked"), savedSettings[data.id] ?? data.default ?? false)
                     )
                     .append($("<label for='" + data.id + "'><i class='fa fa-check' aria-hidden='true'></i></label>"))
                 )
@@ -191,6 +192,10 @@ for (let setting of settingsData) {
                     }
                 })
             }
+        });
+        $("#" + data.id).on("change", function () {
+            savedSettings[data.id] = data.type === "checkbox" ? $(this).prop("checked") : $(this).val();
+            localStorage.setItem("amqToolsSettings", JSON.stringify(savedSettings));
         });
     }
 }
@@ -305,8 +310,6 @@ function setup() {
 		// Update stats at start of game
         statWindowTable.children().remove();
 		initialiseStatList();
-        joinLobbyListener.bindListener();
-        answerResultsSongTracker.bindListener();
     });
     quizReadySongListTracker.bindListener();
 	// Close window when quiz ends
@@ -327,6 +330,7 @@ function setup() {
 			localStorage.setItem('AMQStats', JSON.stringify(stats));
 		}
     });
+    joinLobbyListener.bindListener();
     // Mark the row if it was the correct answer and update stats
     answerResultsSongTracker = new Listener("answer results", (result) => {
         var x = document.getElementById('listWindowTable').getElementsByTagName('td');
@@ -341,29 +345,23 @@ function setup() {
 			stats.find(o => o.romaji === y ? o.count += 1:"") ? "" : stats.push({"romaji":y,"english":z,"count":1});
 		}
     });
+    answerResultsSongTracker.bindListener();
 	// Listeners related to tracking the number of songs and missed songs from players
 	quizReadyCountSongsTracker = new Listener("quiz ready", (data) => {
+        if (!$("#smSongCounter").prop("checked")) {
+            clearPlayerData();
+            clearScoreboard();
+            return;
+        }
 		initialiseScoreboard();
 		initialisePlayerData();
-		answerResultsCountSongsTracker.bindListener();
-		// only if printing is enabled
-        if ($("#smPrintCountsToChat").prop("checked")) {
-			quizEndCountSongsTracker.bindListener();
-		} else {
-			quizEndCountSongsTracker.unbindListener();
-		}
-		returnToLobbyVoteCountSongsListener.bindListener();
-        spectateLobbyListener.bindListener();
     });
-    if ($("#smSongCounter").prop("checked")) {
-        quizReadyCountSongsTracker.bindListener();
-    } else {
-        quizReadyCountSongsTracker.unbindListener();
-    }
+    quizReadyCountSongsTracker.bindListener();
 	// update song counts after each result
 	answerResultsCountSongsTracker = new Listener("answer results", (result) => {
 		if (playerDataReady) {
             for (let player of result.players) {
+                if (!playerData[player.gamePlayerId]) continue;
                 if (player.looted) {
                     playerData[player.gamePlayerId].looted++;
                     if (player.correct === false) {
@@ -385,20 +383,27 @@ function setup() {
             }
         }
 	});
+    answerResultsCountSongsTracker.bindListener();
 	// print missed song counts at the end of the game
 	quizEndCountSongsTracker = new Listener("quiz end result", (result) => {
-		missedListToChat();
+		// only if printing is enabled
+		if (playerDataReady && $("#smPrintCountsToChat").prop("checked")) {
+			missedListToChat();
+		}
 	});
+    quizEndCountSongsTracker.bindListener();
 	// Reset data when spectating a lobby
 	returnToLobbyVoteCountSongsListener = new Listener("Join Game", (payload) => {
         clearPlayerData();
         clearScoreboard();
     });
+    returnToLobbyVoteCountSongsListener.bindListener();
 	// Reset data when spectating a lobby
     spectateLobbyListener = new Listener("Spectate Game", (payload) => {
         clearPlayerData();
         clearScoreboard();
     });
+    spectateLobbyListener.bindListener();
 	// CSS stuff for the song counter
 	AMQ_addStyle(`
 		.qpsPlayerSongCounter {
@@ -456,8 +461,7 @@ function initialiseSongList() {
         .data('pickuporder', idx)
         .click(function () {
             let answer = $(this)[0].textContent;
-            document.getElementById("qpAnswerInput").value = answer;
-            document.getElementById('qpAnswerInput').dispatchEvent(new KeyboardEvent('keypress', { keyCode: 13 }));
+            $("#qpAnswerInput").val(answer).trigger($.Event("keypress", { which: 13, keyCode: 13 }));
         });
         let songName = $(`<td class="songName" style="padding: 5px 5px 0px 10px;"></td>`).text(item.innerText.substr(2));
         newRow.append(songName);
@@ -473,9 +477,8 @@ function initialiseStatList() {
     for (let item of stats) {
         let newRow = $(`<tr class="songData clickAble"></tr>`)
         .click(function () {
-            let answer = $(this)[0].textContent;
-            document.getElementById("qpAnswerInput").value = answer;
-            document.getElementById('qpAnswerInput').dispatchEvent(new KeyboardEvent('keypress', { keyCode: 13 }));
+            let answer = $(this).find(".songName").text();
+            $("#qpAnswerInput").val(answer).trigger($.Event("keypress", { which: 13, keyCode: 13 }));
         });
         let animeName = $(`<td class="songName" style="padding: 5px 5px 0px 10px;"></td>`).text($("#smEnglishNames").prop("checked") ? item.english : item.romaji);
 		let animeCount = $(`<td class="count" style="padding: 5px 25px 0px 0px;"></td>`).text(item.count);
@@ -491,32 +494,30 @@ function AMQToolsSortSongs() {
     const sorts = [
         {
             buttonClass: "fa-sort-numeric-asc",
-            comparator: (a,b) => $(a).data("pickuporder") > $(b).data("pickuporder")
+            comparator: (a,b) => $(a).data("pickuporder") - $(b).data("pickuporder")
         },
         {
             buttonClass: "fa-sort-numeric-desc",
-            comparator: (a,b) => $(a).data("pickuporder") < $(b).data("pickuporder")
+            comparator: (a,b) => $(b).data("pickuporder") - $(a).data("pickuporder")
         },
         {
             buttonClass: "fa-sort-alpha-asc",
-            comparator: (a,b) => $(a).text() > $(b).text()
+            comparator: (a,b) => $(a).text().localeCompare($(b).text())
         },
         {
             buttonClass: "fa-sort-alpha-desc",
-            comparator: (a,b) => $(a).text() < $(b).text()
+            comparator: (a,b) => $(b).text().localeCompare($(a).text())
         }
     ];
 
-    // The button contains the <i> element with the font-awesome class we're interested in
-    let sortIcon = $('#amqtSortButton').children()[0];
+    songSortIdx = (songSortIdx + 1) % sorts.length;
+    let nextSort = sorts[songSortIdx];
 
-    let currSortIdx = sorts.findIndex(x => $(sortIcon).hasClass(x.buttonClass));
-    let nextSort = sorts[(currSortIdx+1)%4];
-
-    listWindowTable.children().sort(nextSort.comparator).appendTo(listWindowTable);
-    $(sortIcon).removeClass(sorts[currSortIdx].buttonClass).addClass(nextSort.buttonClass);
+    $(listWindowTable.find("tr.songData").get().sort(nextSort.comparator)).appendTo(listWindowTable);
+    $('#amqtSortButton i').attr("class", "fa " + nextSort.buttonClass);
 
 }
+let songSortIdx = 0;
 
 // Write list to chat in 5 song blocks to fit chat well (cap to 150 char)
 function writeListToChat() {
@@ -524,7 +525,7 @@ function writeListToChat() {
     let x = document.getElementById('listWindowTable').getElementsByTagName('td');
     for(let i = 0; i < x.length; i++) {
 		let temp = message + "; " + x[i].innerText;
-		if (temp.length > 152) {
+		if (temp.length > 150) {
 			gameChat.$chatInputField.val(message.substr(2));
             gameChat.sendMessage();
             message = "; " + x[i].innerText;
@@ -542,17 +543,19 @@ function writeListToChat() {
 function randomizeTags() {
 	let poolSize = $("#smTagRandomCount").prop("value");
 	let chosenTags = "";
-	// If update is needed, tags reside in document.getElementById('mhTagFilter').getElementsByTagName('li') in innerText in game setup
-	let tags = ["4-koma","4k","Achromatic","Achronological Order","Acting","Adoption","Advertisement","Afterlife","Age Gap","Age Regression","Agriculture","Airsoft","Aliens","Alternate Universe","American Football","Amnesia","Anachronism","Angels","Animals","Anthology","Anti-Hero","Archery","Artificial Intelligence","Asexual","Assassins","Astronomy","Athletics","Augmented Reality","Autobiographical","Aviation","Badminton","Band","Bar","Baseball","Basketball","Battle Royale","Biographical","Bisexual","Body Horror","Body Swapping","Boxing","Bullying","Butler","Calligraphy","Cannibalism","Card Battle","Cars","Centaur","CGI","Cheerleading","Chibi","Chimera","Chuunibyou","Circus","Classic Literature","College","Coming of Age","Conspiracy","Cosmic Horror","Cosplay","Crime","Crossdressing","Crossover","Cult","Cultivation","Cute Boys Doing Cute Things","Cute Girls Doing Cute Things","Cyberpunk","Cyborg","Cycling","Dancing","Death Game","Delinquents","Demons","Denpa","Detective","Development","Dinosaurs","Disability","Dragons","Drawing","Drugs","Dullahan","Dungeon","Dystopian","E-Sports","Economics","Educational","Elf","Ensemble Cast","Environmental","Episodic","Ero Guro","Espionage","Fairy Tale","Family Life","Fashion","Female Protagonist","Fencing","Firefighters","Fishing","Fitness","Flash","Food","Football","Foreign","Fugitive","Full CGI","Full Colour","Gambling","Gangs","Gender Bending","Gender Neutral","Ghost","Go","Goblin","Gods","Golf","Gore","Guns","Gyaru","Harem","Henshin","Heterosexual","Hikikomori","Historical","Ice Skating","Idol","Isekai","Iyashikei","Josei","Judo","Kaiju","Karuta","Kemonomimi","Kids","Kuudere","Lacrosse","Language Barrier","LGBTQ Issues","Lost Civilisation","Love Triangle","Mafia","Magic","Mahjong","Maids","Make-up","Male Protagonist","Martial Arts","Masturbating","Medicine","Memory Manipulation","Mermaid","Meta","Miko","Military","Monster Boy","Monster Girl","Mopeds","Motorcycles","Multiple Personalities","Musical","Mythology","Necromancy","Nekomimi","Ninja","No Dialogue","Noir","Nudity","Nun","Office Lady","Oiran","Ojou-sama","Otaku Culture","Outdoor","Pandemic","Parkour","Parody","Philosophy","Photography","Pirates","Poker","Police","Politics","Post-Apocalyptic","POV","Primarily Adult Cast","Primarily Child Cast","Primarily Female Cast","Primarily Male Cast","Primarily Teen Cast","Puppetry","Rakugo","Real Robot","Rehabilitation","Reincarnation","Religion","Revenge","Reverse Harem","Robots","Rotoscoping","Rugby","Rural","Samurai","Satire","School","School Club","Scuba Diving","Seinen","Shapeshifting","Ships","Shogi","Shoujo","Shoujo Ai","Shounen","Shounen Ai","Skateboarding","Skeleton","Slapstick","Slavery","Space","Space Opera","Steampunk","Stop Motion","Succubus","Suicide","Sumo","Super Power","Super Robot","Superhero","Surfing","Surreal Comedy","Survival","Swimming","Swordplay","Table Tennis","Tada Banri","Tanks","Tanned Skin","Teacher","Teens Love","Tennis","Terrorism","Time Manipulation","Time Skip","Tokusatsu","Tomboy","Torture","Tragedy","Trains","Transgender","Triads","Tsundere","Twins","Urban","Urban Fantasy","Vampire","Video Games","Vikings","Villainess","Virtual World","Volleyball","VTuber","War","Werewolf","Witch","Work","Wrestling","Writing","Wuxia","Yakuza","Yandere","Yaoi","Youkai","Yuri","Zombie"];
-	for (let i = 0; i < poolSize; i++) {
-		let temp = chosenTags + "; " + tags[Math.floor(Math.random() * tags.length)];
+	// To refresh: Awesomplete.all.find(a => a.input.id === "mhTagInput")._list in console
+	let tags = ["4-koma","Achromatic","Achronological Order","Acrobatics","Acting","Adoption","Advertisement","Afterlife","Age Gap","Age Regression","Agender","Agriculture","Airsoft","Alchemy","Aliens","Alternate Universe","American Football","Amnesia","Anachronism","Ancient China","Angels","Animals","Anthology","Anthropomorphism","Anti-Hero","Archery","Aromantic","Arranged Marriage","Artificial Intelligence","Asexual","Assassins","Astronomy","Athletics","Augmented Reality","Autobiographical","Aviation","Badminton","Ballet","Band","Bar","Baseball","Basketball","Battle Royale","Biographical","Bisexual","Blackmail","Board Game","Boarding School","Body Horror","Body Image","Body Swapping","Bowling","Boxing","Boys' Love","Brainwashing","Bullying","Butler","Calligraphy","Camping","Cannibalism","Card Battle","Cars","Centaur","CGI","Cheating","Cheerleading","Chibi","Chimera","Chuunibyou","Circus","Class Struggle","Classic Literature","Classical Music","Clone","Coastal","Cohabitation","College","Coming of Age","Conspiracy","Cosmic Horror","Cosplay","Cowboys","Crafts","Creature Taming","Crime","Criminal Organization","Crossdressing","Crossover","Cult","Cultivation","Curses","Cute Boys Doing Cute Things","Cute Girls Doing Cute Things","Cyberpunk","Cyborg","Cycling","Dancing","Death Game","Delinquents","Demons","Denpa","Desert","Detective","Dinosaurs","Disability","Dissociative Identities","Dragons","Drawing","Drugs","Dullahan","Dungeon","Dystopian","E-Sports","Eco-Horror","Economics","Educational","Elderly Protagonist","Elf","Ensemble Cast","Environmental","Episodic","Ero Guro","Espionage","Estranged Family","Exiled","Exorcism","Fairy","Fairy Tale","Fake Relationship","Family Life","Fashion","Female Harem","Female Protagonist","Femboy","Fencing","Filmmaking","Firefighters","Fishing","Fitness","Flash","Food","Football","Foreign","Found Family","Fugitive","Full CGI","Full Color","Gambling","Gangs","Gekiga","Gender Bending","Ghost","Go","Goblin","Gods","Golf","Gore","Graduation Project","Guns","Gyaru","Handball","Henshin","Heterosexual","Hikikomori","Hip-hop Music","Historical","Homeless","Horticulture","Human Experimentation","Ice Sports","Idol","Incest","Indigenous Cultures","Inn","Inseki","Interspecies","Isekai","Iyashikei","Jazz Music","Josei","Judo","Kabuki","Kaiju","Karuta","Kemonomimi","Kids","Kingdom Management","Konbini","Kuudere","Lacrosse","Language Barrier","LGBTQ+ Themes","Long Strip","Lost Civilization","Love Triangle","Mafia","Magic","Mahjong","Maids","Makeup","Male Harem","Male Protagonist","Manzai","Marriage","Martial Arts","Matchmaking","Matriarchy","Medicine","Medieval","Memory Manipulation","Mermaid","Meta","Metal Music","Middle East","Military","Mixed Gender Harem","Mixed Media","Modeling","Monster Boy","Monster Girl","Mopeds","Motorcycles","Mountaineering","Musical Theater","Mythology","Natural Disaster","Necromancy","Nekomimi","Ninja","No Dialogue","Noir","Non-fiction","Nudity","Nun","Office","Office Lady","Oiran","Ojou-sama","Orphan","Otaku Culture","Outdoor Activities","Pandemic","Parenthood","Parkour","Parody","Philosophy","Photography","Pirates","Poker","Police","Politics","Polyamorous","Post-Apocalyptic","POV","Poverty","Pregnancy","Primarily Adult Cast","Primarily Animal Cast","Primarily Child Cast","Primarily Female Cast","Primarily Male Cast","Primarily Teen Cast","Prison","Prophecy","Proxy Battle","Psychosexual","Puppetry","Rakugo","Real Robot","Rehabilitation","Reincarnation","Religion","Rescue","Restaurant","Revenge","Reverse Isekai","Robots","Rock Music","Rotoscoping","Royal Affairs","Rugby","Rural","Samurai","Satire","School","School Club","Scuba Diving","Seinen","Shapeshifting","Ships","Shogi","Short-Form Chapter","Shoujo","Shounen","Shrine Maiden","Skateboarding","Skeleton","Slapstick","Slavery","Snowscape","Software Development","Space","Space Opera","Spearplay","Steampunk","Stop Motion","Succubus","Suicide","Sumo","Super Power","Super Robot","Superhero","Surfing","Surreal Comedy","Survival","Swimming","Swordplay","Table Tennis","Tanks","Tanned Skin","Teacher","Teens' Love","Tennis","Terrorism","Time Loop","Time Manipulation","Time Skip","Tokusatsu","Tomboy","Torture","Tragedy","Trains","Transgender","Travel","Triads","Tsundere","Twins","Unrequited Love","Urban","Urban Fantasy","Vampire","Vertical Video","Veterinarian","Video Games","Vikings","Villainess","Virtual World","Vocal Synth","Volleyball","VTuber","War","Werewolf","Wilderness","Witch","Work","Wrestling","Writing","Wuxia","Yakuza","Yandere","Youkai","Yuri","Zombie"];
+	// shortcut: sort-based shuffle is slightly biased, switch to Fisher-Yates if it matters
+	let picked = [...tags].sort(() => Math.random() - 0.5).slice(0, parseInt(poolSize) || 0);
+	for (let tag of picked) {
+		let temp = chosenTags + "; " + tag;
 		//in case tags get too long to post
-		if (temp.length > 152) {
+		if (temp.length > 150) {
 			gameChat.$chatInputField.val(chosenTags.substr(2));
 			gameChat.sendMessage();
-			chosenTags = "; " + tags[Math.floor(Math.random() * tags.length)];
+			chosenTags = "; " + tag;
 		} else {
-			chosenTags += "; " + tags[Math.floor(Math.random() * tags.length)];
+			chosenTags = temp;
 		}
 	}
     // leftover chosenTags after loop
@@ -574,7 +577,7 @@ function initialiseScoreboard() {
 }
 // Clears the song counts from scoreboard
 function clearScoreboard() {
-    $(".qpsPlayerSongCounter").remove();
+    $(".qpsPlayerSongCounter, .qpsPlayerLootCounter").remove();
     scoreboardReady = false;
 }
 // Creates the player data for counting songs (and score)
